@@ -1,0 +1,86 @@
+[
+  {
+    "id": "6DDAD20E",
+    "groupId": "120363415528111839@g.us",
+    "groupName": "",
+    "title": "BERENANG",
+    "location": "DISEKRE",
+    "timestamp": 1795816800000,
+    "reminderAt": 1795813200000,
+    "reminded": false,
+    "cancelled": false,
+    "createdAt": 1795798462220
+  },
+  {
+    "id": "07E50C6F",
+    "groupId": "120363422667357453@g.us",
+    "groupName": "MUBLOC VI",
+    "title": "Menuju SINDORO SUMBING",
+    "location": "DISEKRE",
+    "timestamp": 1795816800000,
+    "reminderAt": 1795813200000,
+    "reminded": false,
+    "cancelled": true,
+    "createdAt": 1795798611625
+  },
+  {
+    "id": "9E002D31",
+    "groupId": "120363415528111839@g.us",
+    "groupName": "loveyousomuch",
+    "title": "Rapat koordinasi",
+    "location": "Mako",
+    "timestamp": 1795953600000,
+    "reminderAt": 1795950000000,
+    "reminded": false,
+    "cancelled": false,
+    "createdAt": 1795806514586
+  },
+  {
+    "id": "7431E2A4",
+    "groupId": "120363428723198781@g.us",
+    "groupName": "PPAB XLVI",
+    "title": "*Praktik Masak-Masak Caang*",
+    "location": "Sekretariat MAKOPALA",
+    "timestamp": 1795910400000,
+    "reminderAt": 1795906800000,
+    "reminded": false,
+    "cancelled": false,
+    "createdAt": 1795806564150
+  },
+  {
+    "id": "E5630230",
+    "groupId": "120363415528111839@g.us",
+    "groupName": "loveyousomuch",
+    "title": "*Praktik Masak-Masak Caang*",
+    "location": "Sekretariat MAKOPALA",
+    "timestamp": 1795824000000,
+    "reminderAt": 1795820400000,
+    "reminded": false,
+    "cancelled": false,
+    "createdAt": 1795806764462
+  },
+  {
+    "id": "B144EB19",
+    "groupId": "120363415528111839@g.us",
+    "groupName": "loveyousomuch",
+    "title": "*Praktik Masak-Masak Caang*",
+    "location": "Sekretariat MAKOPALA",
+    "timestamp": 1795824000000,
+    "reminderAt": 1795820400000,
+    "reminded": false,
+    "cancelled": false,
+    "createdAt": 1795806922051
+  },
+  {
+    "id": "3B253DDE",
+    "groupId": "120363428723198781@g.us",
+    "groupName": "PPAB XLVI",
+    "title": "*Praktik Masak-Masak Caang*",
+    "location": "Sekretariat MAKOPALA",
+    "timestamp": 1795824000000,
+    "reminderAt": 1795820400000,
+    "reminded": false,
+    "cancelled": false,
+    "createdAt": 1795806984616
+  }
+]

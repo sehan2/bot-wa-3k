@@ -1,0 +1,22 @@
+{
+  "name": "bot-wa-3k",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node --env-file=.env index.js"
+  },
+  "keywords": [],
+  "type": "module",
+  "dependencies": {
+    "baileys": "^7.0.0-rc14",
+    "openai": "^7.65.0",
+    "pdfkit": "^0.21.0",
+    "pino": "^10.4.0",
+    "qrcode-terminal": "^0.12.0",
+    "sharp": "^0.35.5"
+  },
+  "author": "",
+  "license": "ISC"
+}

@@ -1,0 +1,207 @@
+import makeWASocket, { DisconnectReason, useMultiFileAuthState } from 'baileys';
+import pino from 'pino';
+import qr from 'qrcode-terminal';
+import fs from 'node:fs';
+import config from './config.js';
+
+process.umask(0o077);
+const database = './database.json';
+const allowed = new Set(config.allowedGroups);
+let db = {};
+if (fs.existsSync(database)) db = JSON.parse(fs.readFileSync(database, 'utf8'));
+function settings(id) {
+  return db[id] ??= { rules: config.defaultRules, welcome: true, antilink: false };
+}
+function save() {
+  fs.writeFileSync(database + '.tmp', JSON.stringify(db, null, 2), { mode: 0o600 });
+  fs.renameSync(database + '.tmp', database);
+}
+if (!fs.existsSync(database)) save();
+
+// Pertahankan jenis ID (LID atau nomor telepon); hanya hapus nomor device.
+const normalize = id => typeof id === 'string' ? id.replace(/:\d+@/, '@') : '';
+const aliases = (...ids) => new Set(ids.map(normalize).filter(Boolean));
+const matches = (a, b) => [...a].some(x => b.has(x));
+const memberIds = p => aliases(p.id, p.lid, p.phoneNumber);
+const admin = p => p && (p.admin === 'admin' || p.admin === 'superadmin');
+const cache = new Map();
+const seen = new Map();
+const cooldown = new Map();
+const warning = new Map();
+let reconnectTimer;
+let retry = 0;
+let stopped = false;
+let current;
+
+function recent(map, key, ms) {
+  const now = Date.now();
+  if (map.size > 5000) {
+    for (const [k, t] of map) if (now - t > ms) map.delete(k);
+    while (map.size > 5000) map.delete(map.keys().next().value);
+  }
+  if (now - (map.get(key) ?? 0) < ms) return true;
+  map.set(key, now);
+  return false;
+}
+function textOf(message) {
+  const m = message?.ephemeralMessage?.message ?? message;
+  return m?.conversation ?? m?.extendedTextMessage?.text ??
+    m?.imageMessage?.caption ?? m?.videoMessage?.caption ?? '';
+}
+function menu() {
+  const p = config.prefix;
+  return `╔══「 ${config.name} 」\n║ Status : Online 🟢\n║ Prefix : ${p}\n╚════════════════\n\n📂 MENU UMUM\n${p}menu\n${p}ping\n${p}info\n${p}rules\n${p}time\n\n🛡️ MENU ADMIN\n${p}open\n${p}close\n${p}setrules <aturan>\n${p}welcome on/off\n${p}antilink on/off\n\nPowered by Kali Linux`;
+}
+
+async function start() {
+  if (stopped) return;
+  const { state, saveCreds } = await useMultiFileAuthState('./session');
+  const sock = makeWASocket({
+    auth: state,
+    logger: pino({ level: 'silent' }),
+    markOnlineOnConnect: false,
+    syncFullHistory: false,
+    cachedGroupMetadata: async id => {
+      const entry = cache.get(id);
+      return entry && Date.now() - entry.time < 60000 ? entry.data : undefined;
+    }
+  });
+  current = sock;
+  let closed = false;
+  const updateCache = data => {
+    if (data?.id) cache.set(data.id, { data, time: Date.now() });
+    return data;
+  };
+  const metadata = async id => updateCache(await sock.groupMetadata(id));
+  const reply = (id, text) => sock.sendMessage(id, { text });
+
+  sock.ev.on('creds.update', () => saveCreds().catch(e => console.error('Gagal menyimpan sesi:', e.message)));
+  sock.ev.on('connection.update', async ({ connection, qr: code, lastDisconnect }) => {
+    if (current !== sock || stopped) return;
+    if (code) {
+      console.log('Scan QR dari WhatsApp > Perangkat tertaut. Jangan bagikan QR.');
+      qr.generate(code, { small: true });
+    }
+    if (connection === 'open') {
+      retry = 0;
+      console.log('Bot terhubung. Grup di bawah hanya dicetak di terminal lokal.');
+      try {
+        const groups = await sock.groupFetchAllParticipating();
+        for (const g of Object.values(groups)) {
+          updateCache(g);
+          console.log(`${allowed.has(g.id) ? '[AKTIF]' : '[NONAKTIF]'} ${g.subject} : ${g.id}`);
+        }
+        if (!allowed.size) console.log('Isi allowedGroups di config.js, lalu restart bot.');
+      } catch (e) { console.error('Gagal menampilkan grup:', e.message); }
+    }
+    if (connection === 'close' && !closed) {
+      closed = true;
+      cache.clear();
+      const status = lastDisconnect?.error?.output?.statusCode;
+      if ([DisconnectReason.loggedOut, DisconnectReason.connectionReplaced, DisconnectReason.badSession, DisconnectReason.forbidden, DisconnectReason.multideviceMismatch].includes(status) && status !== undefined) {
+        stopped = true;
+        console.error('Sesi berhenti. Periksa perangkat tertaut dan status:', status);
+        process.exitCode = 0;
+        return;
+      }
+      const delay = Math.min(60000, 2000 * 2 ** Math.min(retry++, 5));
+      console.log(`Koneksi terputus (${status ?? 'unknown'}). Coba lagi dalam ${delay / 1000} detik.`);
+      reconnectTimer = setTimeout(() => start().catch(fatal), delay);
+    }
+  });
+  sock.ev.on('groups.update', updates => {
+    for (const g of updates) cache.delete(g.id);
+  });
+  sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
+    cache.delete(id);
+    if (current !== sock || closed || stopped || !allowed.has(id) || !settings(id).welcome) return;
+    if (!['add', 'remove'].includes(action) || !participants?.length) return;
+    try {
+      const self = aliases(sock.user?.id, sock.user?.lid, state.creds.me?.id, state.creds.me?.lid);
+      const count = participants.filter(p => !matches(typeof p === 'string' ? aliases(p) : memberIds(p), self)).length;
+      if (!count) return;
+      const key = `${id}:${action}`;
+      if (recent(cooldown, key, 3000)) return;
+      await reply(id, action === 'add'
+        ? `👋 Selamat datang ${count} anggota baru! Ketik ${config.prefix}rules untuk membaca peraturan grup.`
+        : `👋 ${count} anggota telah keluar. Sampai jumpa!`);
+    } catch (e) { console.error('Event anggota gagal:', e.message); }
+  });
+
+  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    if (type !== 'notify' || current !== sock || closed || stopped) return;
+    for (const m of messages) {
+      try {
+        const id = m.key.remoteJid;
+        if (!id?.endsWith('@g.us') || !allowed.has(id) || m.key.fromMe || !m.message) continue;
+        const ts = Number(m.messageTimestamp);
+        if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 120) continue;
+        if (!m.key.id || recent(seen, `${id}:${m.key.id}`, 600000)) continue;
+        const sender = aliases(m.key.participant, m.key.participantAlt);
+        if (!sender.size) continue;
+        const text = textOf(m.message).trim();
+        const s = settings(id);
+        const isCommand = text.startsWith(config.prefix);
+        const invite = s.antilink && /(?:https?:\/\/)?chat\.whatsapp\.com\/[\w-]+/i.test(text);
+        if (!isCommand && !invite) continue;
+        const [cmd, ...args] = isCommand ? text.slice(config.prefix.length).split(/\s+/) : [];
+        const command = cmd?.toLowerCase();
+        const adminCommands = ['open', 'close', 'setrules', 'welcome', 'antilink'];
+        const known = ['menu', 'ping', 'info', 'rules', 'time', ...adminCommands];
+        if (!invite && !known.includes(command)) continue;
+        if (recent(cooldown, `${id}:${[...sender][0]}`, 2000)) continue;
+        let g, senderMember, botMember;
+        if (invite || adminCommands.includes(command) || command === 'info') {
+          g = await metadata(id);
+          senderMember = g.participants.find(p => matches(memberIds(p), sender));
+          const self = aliases(sock.user?.id, sock.user?.lid, state.creds.me?.id, state.creds.me?.lid);
+          botMember = g.participants.find(p => matches(memberIds(p), self));
+        }
+        if (invite && !admin(senderMember)) {
+          if (!recent(warning, id, 30000)) await reply(id, '⚠️ Tautan undangan grup hanya boleh dibagikan dengan izin admin.');
+          continue;
+        }
+        if (!known.includes(command)) continue;
+        if (adminCommands.includes(command) && !admin(senderMember)) {
+          await reply(id, '⛔ Perintah ini khusus admin grup.');
+          continue;
+        }
+        switch (command) {
+          case 'menu': await reply(id, menu()); break;
+          case 'ping': await reply(id, '🏓 Pong! Bot sedang aktif.'); break;
+          case 'rules': await reply(id, `📜 PERATURAN GRUP\n${s.rules}`); break;
+          case 'time': await reply(id, new Intl.DateTimeFormat('id-ID', { dateStyle: 'full', timeStyle: 'medium', timeZone: config.timezone }).format(new Date())); break;
+          case 'info': await reply(id, `📋 ${g.subject}\nAnggota: ${g.participants.length}\nWelcome: ${s.welcome ? 'ON' : 'OFF'}\nAnti-link: ${s.antilink ? 'ON' : 'OFF'}`); break;
+          case 'setrules': {
+            const value = args.join(' ').trim();
+            if (!value || value.length > 1500) { await reply(id, `Gunakan ${config.prefix}setrules <aturan maksimal 1500 karakter>`); break; }
+            s.rules = value; save(); await reply(id, '✅ Peraturan diperbarui.'); break;
+          }
+          case 'welcome':
+          case 'antilink': {
+            const value = args[0]?.toLowerCase();
+            if (!['on', 'off'].includes(value)) { await reply(id, `Gunakan ${config.prefix}${command} on/off`); break; }
+            s[command] = value === 'on'; save(); await reply(id, `✅ ${command}: ${value.toUpperCase()}`); break;
+          }
+          case 'open':
+          case 'close': {
+            if (!admin(botMember)) { await reply(id, '⚠️ Jadikan bot sebagai admin terlebih dahulu.'); break; }
+            await sock.groupSettingUpdate(id, command === 'close' ? 'announcement' : 'not_announcement');
+            cache.delete(id);
+            await reply(id, command === 'close' ? '🔒 Grup ditutup untuk anggota biasa.' : '🔓 Grup dibuka untuk semua anggota.'); break;
+          }
+        }
+      } catch (e) { console.error('Perintah gagal:', e.message); }
+    }
+  });
+}
+function fatal(e) { console.error('Bot gagal:', e.message); process.exitCode = 1; }
+function shutdown() {
+  stopped = true;
+  clearTimeout(reconnectTimer);
+  current?.end?.(undefined);
+  process.exit(0);
+}
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);
+start().catch(fatal);
